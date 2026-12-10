@@ -36,7 +36,9 @@ jobs:
 
           errors = []
 
-          for path in root.rglob("*.md"):
+          for path in root.rglob("*"):
+              if not path.is_file() or path.suffix.lower() != ".md":
+                  continue
               rel = path.relative_to(root)
               parts = rel.parts
               if parts[0] == ".github":
@@ -63,9 +65,27 @@ jobs:
                   errors.append(f"{rel}: Must use universal examples, not active project references.")
 
               lines = content.splitlines()
-              if not any(line.startswith("# ") for line in lines):
+              non_fenced_lines = []
+              fence_char = None
+              fence_len = 0
+
+              for line in lines:
+                  stripped = line.strip()
+                  fence_match = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+                  if fence_char is None:
+                      if fence_match:
+                          fence_char = fence_match.group(1)[0]
+                          fence_len = len(fence_match.group(1))
+                          continue
+                      non_fenced_lines.append(line)
+                  else:
+                      if fence_match and fence_match.group(1)[0] == fence_char and len(fence_match.group(1)) >= fence_len and not fence_match.group(2).strip():
+                          fence_char = None
+                          fence_len = 0
+
+              if not any(line.startswith("# ") for line in non_fenced_lines):
                   errors.append(f"{rel}: Missing top-level '# Title' heading.")
-              if not any(line.strip() == "## Examples" for line in lines):
+              if not any(line.strip() == "## Examples" for line in non_fenced_lines):
                   errors.append(f"{rel}: Missing '## Examples' section.")
 
               section = None
@@ -74,7 +94,7 @@ jobs:
               found_use = False
               found_not_use = False
 
-              for line in lines:
+              for line in non_fenced_lines:
                   stripped = line.strip()
                   if use_heading_re.match(stripped):
                       section = "use"
