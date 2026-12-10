@@ -28,6 +28,11 @@ All files and folders follow **lowercase `kebab-case`** (the global standard for
 - Valid: `temporal-decoupling-external-data.md`, `proactive-batch-ingestion-vs-caching.md`
 - Invalid: `Temporal Decoupling.md`, `Batch_vs_Cache.md`, `note1.md`
 
+## Content Rules
+
+- **Universal Examples Rule:** Every entry **must** include **at least two simple, universal examples for when the concept should be used** and **at least two simple, universal examples for when it should not be used** (none linked to or referencing any currently active project).
+- Keep examples technology-neutral or widely recognizable (e.g., e-commerce, banking, weather apps, calendars) so any note remains easy to understand years later without project context.
+
 ## How to Add a New Note
 
 1. **Pick the right folder** (`architecture/`, `design-patterns/`, `data-engineering/`, or `tradeoffs/`).
@@ -50,26 +55,42 @@ Short, clear explanation of the pattern or rule.
 - **Use when:** ...
 - **Avoid when:** ...
 
-## Real-World Example
-Concrete example from a project you worked on.
+## Examples
+### When to Use
+1. **<Scenario 1>:** ...
+2. **<Scenario 2>:** ...
+
+### When Not to Use
+1. **<Scenario 1>:** ...
+2. **<Scenario 2>:** ...
 ```
 
-## Examples
+## Contribution Examples
 
 ### Example 1: Adding an Architecture Note
 Suppose you want to record why an application uses a **Transactional Outbox** to publish events reliably.
 
 - **File path:** `architecture/transactional-outbox.md`
 - **Content sketch:**
-  - **Problem:** Updating the database and publishing to RabbitMQ in two separate steps can leave them out of sync if the broker is down.
+  - **Problem:** Updating a database and publishing a message to a broker in two separate steps can leave them out of sync if the broker is temporarily unreachable.
   - **Core Principle:** Write the event to an `outbox` table in the same ACID database transaction as the business state change, then relay it asynchronously.
-  - **Real-World Example:** BizWapi recording a contributor submission and queuing a verification event atomically.
+  - **When to Use:**
+    1. **E-commerce checkout:** Saving a paid order and queuing an `OrderConfirmed` email/shipping event so neither is lost if the message broker restarts.
+    2. **Banking transfer:** Recording a ledger debit and emitting a fraud-check/notification event atomically so balances and alerts never diverge.
+  - **When Not to Use:**
+    1. **Best-effort page-view analytics:** High-volume clickstream metrics where occasional dropped events are acceptable and extra database writes add unnecessary load.
+    2. **Synchronous request/response RPC:** A login check where the caller needs an immediate pass/fail answer rather than eventual delivery.
 
 ### Example 2: Adding a Trade-off Note
 Suppose you compare **UUIDv7 vs. Auto-Incrementing BigInt** for database primary keys.
 
 - **File path:** `tradeoffs/uuidv7-vs-autoincrement-ids.md`
 - **Content sketch:**
-  - **Context:** Choosing primary keys for distributed/external-facing APIs vs. internal tables.
+  - **Context:** Choosing primary keys for public-facing APIs vs. internal relational tables.
   - **Comparison:** Time-ordered uniqueness and client-side generation (`UUIDv7`) vs. compact 8-byte sequential storage (`BIGINT`).
-  - **Rule of Thumb:** Use `UUIDv7` for public/cross-module entity IDs; `BIGINT` is fine for internal join/log tables.
+  - **When to Use UUIDv7:**
+    1. **Multi-region order API:** Clients or regional shards generate IDs offline without a central sequence bottleneck.
+    2. **Public resource URLs:** Invoice or ticket links (`/invoices/<id>`) where you do not want users guessing total volume or enumerating neighbors (`1001`, `1002`).
+  - **When Not to Use UUIDv7:**
+    1. **Billion-row internal join tables:** Tables like `user_roles` or time-series sensor readings where saving 8 bytes per row/index directly improves memory cache hit rates.
+    2. **Human-spoken reference codes:** Customer-support phone scripts where staff need to read short numeric IDs aloud.
