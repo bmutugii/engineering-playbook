@@ -1,0 +1,129 @@
+name: Validate Engineering Notes
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  validate-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate playbook structure and notes
+        run: |
+          python - <<'EOF'
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(".")
+          allowed_dirs = {"architecture", "design-patterns", "data-engineering", "tradeoffs"}
+          kebab_re = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\.md$")
+          tradeoff_re = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*-vs-[a-z0-9]+(-[a-z0-9]+)*\.md$")
+          use_heading_re = re.compile(r"^###\s+When to Use\b", re.IGNORECASE)
+          not_use_heading_re = re.compile(r"^###\s+When Not to Use\b", re.IGNORECASE)
+          numbered_item_re = re.compile(r"^\d+\.\s+\S+")
+
+          errors = []
+
+          for path in root.rglob("*"):
+              if not path.is_file() or path.suffix.lower() != ".md":
+                  continue
+              rel = path.relative_to(root)
+              parts = rel.parts
+              if parts[0] == ".github":
+                  continue
+              if len(parts) == 1:
+                  if parts[0] != "README.md":
+                      errors.append(f"{rel}: Root markdown files other than README.md are not allowed.")
+                  continue
+              if parts[0] not in allowed_dirs:
+                  errors.append(f"{rel}: Must be placed inside one of {sorted(allowed_dirs)}.")
+                  continue
+              if len(parts) != 2:
+                  errors.append(f"{rel}: Nested subdirectories inside {parts[0]}/ are not allowed.")
+                  continue
+
+              filename = parts[1]
+              if not kebab_re.match(filename):
+                  errors.append(f"{rel}: Filename must be lowercase kebab-case (e.g. my-topic.md).")
+              if parts[0] == "tradeoffs" and not tradeoff_re.match(filename):
+                  errors.append(f"{rel}: Trade-off notes must follow <option-a>-vs-<option-b>.md.")
+
+              content = path.read_text(encoding="utf-8")
+              if "bizwapi" in content.lower():
+                  errors.append(f"{rel}: Must use universal examples, not active project references.")
+
+              lines = content.splitlines()
+              non_fenced_lines = []
+              fence_char = None
+              fence_len = 0
+
+              for line in lines:
+                  stripped = line.strip()
+                  fence_match = re.match(r"^(`{3,}|~{3,})(.*)$", stripped)
+                  if fence_char is None:
+                      if fence_match:
+                          fence_char = fence_match.group(1)[0]
+                          fence_len = len(fence_match.group(1))
+                          continue
+                      non_fenced_lines.append(line)
+                  else:
+                      if fence_match and fence_match.group(1)[0] == fence_char and len(fence_match.group(1)) >= fence_len and not fence_match.group(2).strip():
+                          fence_char = None
+                          fence_len = 0
+
+              if not any(line.startswith("# ") for line in non_fenced_lines):
+                  errors.append(f"{rel}: Missing top-level '# Title' heading.")
+              if not any(line.strip() == "## Examples" for line in non_fenced_lines):
+                  errors.append(f"{rel}: Missing '## Examples' section.")
+
+              section = None
+              use_count = 0
+              not_use_count = 0
+              found_use = False
+              found_not_use = False
+
+              for line in non_fenced_lines:
+                  stripped = line.strip()
+                  if use_heading_re.match(stripped):
+                      section = "use"
+                      found_use = True
+                  elif not_use_heading_re.match(stripped):
+                      section = "not_use"
+                      found_not_use = True
+                  elif stripped.startswith("## ") or stripped.startswith("### "):
+                      section = None
+                  elif section == "use" and numbered_item_re.match(stripped):
+                      use_count += 1
+                  elif section == "not_use" and numbered_item_re.match(stripped):
+                      not_use_count += 1
+
+              if not found_use:
+                  errors.append(f"{rel}: Missing '### When to Use' subsection.")
+              elif use_count < 2:
+                  errors.append(f"{rel}: 'When to Use' must have at least 2 numbered examples (found {use_count}).")
+
+              if not found_not_use:
+                  errors.append(f"{rel}: Missing '### When Not to Use' subsection.")
+              elif not_use_count < 2:
+                  errors.append(f"{rel}: 'When Not to Use' must have at least 2 numbered examples (found {not_use_count}).")
+
+          if errors:
+              print("Validation failed:")
+              for err in errors:
+                  print(f" - {err}")
+              sys.exit(1)
+
+          print("All engineering-playbook notes passed validation.")
+          EOF
